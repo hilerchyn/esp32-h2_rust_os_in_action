@@ -11,58 +11,60 @@
 )]
 #![deny(clippy::large_stack_frames)]
 
-use embassy_executor::Spawner;
-use embassy_time::{Duration, Timer};
-use esp_hal::clock::CpuClock;
-use esp_hal::timer::timg::TimerGroup;
-use log::{error, info};
+use log::error;
+
+use core::arch::asm;
+use esp_hal::main;
 
 #[panic_handler]
 fn panic(panic_info: &core::panic::PanicInfo) -> ! {
     error!("{}", panic_info);
-    loop {}
+    esp_hal::system::software_reset()
 }
 
 // This creates a default app-descriptor required by the esp-idf bootloader.
 // For more information see: <https://docs.espressif.com/projects/esp-idf/en/stable/esp32/api-reference/system/app_image_format.html#application-description>
 esp_bootloader_esp_idf::esp_app_desc!();
 
-#[allow(
-    clippy::large_stack_frames,
-    reason = "it's not unusual to allocate larger buffers etc. in main"
-)]
-#[esp_rtos::main]
-async fn main(spawner: Spawner) -> ! {
-    // generator version: 2.1.0
-    // generator parameters: -o esp32h2 -o esp32h2-mini-1 -o unstable-hal -o embassy -o log -o neovim-classic
+#[main]
+fn main() -> ! {
+    let _preipherals = esp_hal::init(esp_hal::Config::default());
 
-    let config = esp_hal::Config::default().with_cpu_clock(CpuClock::max());
-    let peripherals = esp_hal::init(config);
+    let sp: usize;
+    let ra: usize;
+    let mstatus: usize;
+    let mhartid: usize;
 
-    // Logs on USB-Serial-JTAG. `esp_log::init_uart!` logs on UART0 instead.
-    esp_log::init_usb!(peripherals);
+    unsafe {
+        // read stack pointer.
+        asm!(
+        "mv {0}, sp",
+        out(reg) sp,
+        options(nomem, nostack, preserves_flags)
+        );
 
-    // The following pins are used to bootstrap the chip. They are available
-    // for use, but check the datasheet of the module for more information on them.
-    // - GPIO8
-    // - GPIO9
-    // - GPIO25
-    // These GPIO pins are in use by some feature of the module and should not be used.
-    let _gpio6 = peripherals.GPIO6;
-    let _gpio7 = peripherals.GPIO7;
+        asm!(
+        "mv {0}, ra",
+        out(reg) ra,
+        options(nomem, nostack, preserves_flags)
+        );
 
-    let timg0 = TimerGroup::new(peripherals.TIMG0);
-    esp_rtos::start(timg0.timer0);
+        asm!(
+        "csrr {0}, mstatus",
+        out(reg) mstatus,
+        options(nomem, nostack, preserves_flags)
+        );
 
-    info!("Embassy initialized!");
+        asm!(
+        "csrr {0}, mhartid",
+        out(reg) mhartid,
+        options(nomem, nostack, preserves_flags)
+        );
+    };
 
-    // TODO: Spawn some tasks
-    let _ = spawner;
+    core::hint::black_box((sp, ra, mstatus, mhartid));
 
     loop {
-        info!("Hello world!");
-        Timer::after(Duration::from_secs(1)).await;
+        core::hint::spin_loop();
     }
-
-    // for inspiration have a look at the examples at https://github.com/esp-rs/esp-hal/tree/esp-hal-v1.3.0/examples
 }
